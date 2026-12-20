@@ -381,6 +381,14 @@ def run_sync(config: Config) -> None:
             typer.echo(f"{error}\nProgress up to the last finished step is saved.", err=True)
             notify(SYNC_STOPPED)
             raise typer.Exit(1) from error
+    elif tracker.missing_columns:
+        try:
+            save_tracker(tracker, config)
+        except (GuardError, TrackerError) as error:
+            typer.echo(str(error), err=True)
+            notify(SYNC_STOPPED)
+            raise typer.Exit(1) from error
+        typer.echo("Added the workbook's new columns.")
     if message := problems_message(len(stages.failures) + len(result.failed), len(result.flagged)):
         notify(message)
     echo_inbox_result(result)

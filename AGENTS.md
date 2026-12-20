@@ -23,7 +23,7 @@ way:
 
 | The user says | You run |
 | --- | --- |
-| "add these jobs" | Ask the user to paste the URLs into the Inbox sheet (Mode and Baseline optional), then `inbox` |
+| "add these jobs" | Ask the user to paste the URLs into the Inbox sheet (Mode, Baseline and Cover Letter optional; a cover letter is written only for `yes`), then `inbox` |
 | "review flagged jobs" | `inbox` (it processes any new or failed rows first, then lists the flagged ones). The user types `proceed` or `drop` in each row's Decision cell, or you run `review proceed <ID>...` / `review drop <ID>...` as they pick |
 | "applied to Acme Health" | `update "Acme Health" applied` (locks the resume and cover letter) |
 | "rejected by Acme Health" | `update "Acme Health" rejected` |

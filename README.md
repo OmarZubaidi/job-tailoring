@@ -14,7 +14,7 @@ Edit `Job Applications.xlsx`, save, and `resume_agent sync` acts on it (automati
 | A date in Applied, Rejected or Skipped | Adds a timeline line and locks the resume and cover letter |
 | A date in 1st, 2nd, 3rd or Offer | Adds a timeline line |
 | A cleared date | Undoes it: removes the line, unlocks the files unless another of those stages still has a date |
-| A URL in the Inbox (Mode and Baseline optional) | After you close Excel: fetches, triages and tailors it, then moves it to Applications |
+| A URL in the Inbox (Mode, Baseline and Cover Letter optional) | After you close Excel: fetches, triages and tailors it, then moves it to Applications. The cover letter is written only when Cover Letter is `yes` |
 | `proceed` or `drop` in a flagged row's Decision cell | After you close Excel: tailors it, or marks it Skipped |
 | `proceed` in a failed row's Decision cell | After you close Excel: retries it |
 
