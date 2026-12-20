@@ -82,7 +82,7 @@ it as a Claude skill.
 | `config check` | Validates `config.yaml` |
 | `render [FOLDER] [--baseline NAME] [--draft]` | Renders resume and cover letter PDFs plus the ATS report |
 | `fetch OUT_DIR --url URL \| --pdf FILE` | Saves, validates and triages one listing |
-| `tailor FOLDER [--baseline] [--mode]` | Tailors to a fetched listing, then renders |
+| `tailor FOLDER [--baseline] [--mode] [--cover-letter]` | Tailors to a fetched listing, then renders; the cover letter only with `--cover-letter` |
 | `letter FOLDER [--baseline]` | Drafts only a cover letter into `FOLDER/drafts/cover-letter-NN.md` |
 | `sync` | Acts on stage dates, new Inbox rows and Decision cells in the workbook |
 | `inbox` | Processes every new or failed Inbox row |

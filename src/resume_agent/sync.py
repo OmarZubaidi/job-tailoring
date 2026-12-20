@@ -113,7 +113,7 @@ def sync_timeline(folder: Path, change: StageChange) -> None:
 
 
 def sync_locks(folder: Path, application: Application, config: Config, today: date) -> str | None:
-    names = applied_files(config)
+    names = applied_files(config, folder)
     present = [name for name in names if (folder / name).exists()]
     if not present:
         return None

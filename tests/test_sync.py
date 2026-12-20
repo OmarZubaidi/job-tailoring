@@ -34,7 +34,8 @@ def config(config_data, write_config, data_root) -> Config:
 def folder(config) -> Path:
     path = config.data_root / "applications" / FOLDER
     path.mkdir(parents=True)
-    for name in applied_files(config):
+    (path / "cover-letter.md").write_text("generated cover-letter.md")
+    for name in applied_files(config, path):
         (path / name).write_text(f"generated {name}")
     return path
 
@@ -63,7 +64,7 @@ def timeline(folder: Path) -> str:
 
 
 def locked(folder: Path, config: Config) -> bool:
-    return all(is_locked(folder / name) for name in applied_files(config))
+    return all(is_locked(folder / name) for name in applied_files(config, folder))
 
 
 def test_timeline_event_matches_with_or_without_a_note(tmp_path):
@@ -101,8 +102,21 @@ def test_cleared_date_is_undone(config, folder):
 
     assert "Applied 2026-11-20 cleared, files unlocked" in result.events[0]
     assert "Applied" not in timeline(folder)
-    assert not any(is_locked(folder / name) for name in applied_files(config))
+    assert not any(is_locked(folder / name) for name in applied_files(config, folder))
     assert "unlocked `resume.md`" in (folder / "notes.md").read_text()
+
+
+def test_folder_without_a_cover_letter_locks_and_unlocks_the_resume(config, folder):
+    for name in ("cover-letter.md", "First-Last-Cover-Letter.pdf"):
+        (folder / name).unlink()
+
+    applied = sync_stages(tracker(Applied=APPLIED), config, TODAY)
+    assert applied.events[0].endswith("files locked, ATS PASS")
+    assert locked(folder, config)
+
+    cleared = sync_stages(tracker(), config, TODAY)
+    assert cleared.events[0].endswith("files unlocked")
+    assert not any(is_locked(folder / name) for name in applied_files(config, folder))
 
 
 def test_rejection_before_applying_locks(config, folder):

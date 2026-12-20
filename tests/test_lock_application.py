@@ -33,7 +33,8 @@ def config(config_data, write_config, data_root) -> Config:
 def folder(config) -> Path:
     path = config.data_root / "applications" / FOLDER
     path.mkdir(parents=True)
-    for name in applied_files(config):
+    (path / "cover-letter.md").write_text("generated cover-letter.md")
+    for name in applied_files(config, path):
         (path / name).write_text(f"generated {name}")
     return path
 
@@ -53,7 +54,7 @@ def ats_runs(monkeypatch) -> list[Path]:
 def test_lock_application_locks_sources_and_pdfs(config, folder, ats_runs):
     assert lock_application(folder, config, DAY)
 
-    assert all(is_locked(folder / name) for name in applied_files(config))
+    assert all(is_locked(folder / name) for name in applied_files(config, folder))
     assert ats_runs == [folder]
     assert (folder / "notes.md").read_text().count("locked") == 4
 
@@ -91,6 +92,35 @@ def test_partly_locked_handover_changes_nothing(config, folder, ats_runs, tmp_pa
 
     assert (folder / "First-Last-Resume.pdf").read_text() == "generated First-Last-Resume.pdf"
     assert ats_runs == []
+
+
+def test_folder_without_a_cover_letter_locks_only_the_resume(config, folder, ats_runs):
+    for name in ("cover-letter.md", "First-Last-Cover-Letter.pdf"):
+        (folder / name).unlink()
+
+    lock_application(folder, config, DAY)
+
+    assert applied_files(config, folder) == ["resume.md", "First-Last-Resume.pdf"]
+    assert all(is_locked(folder / name) for name in applied_files(config, folder))
+    assert (folder / "notes.md").read_text().count("locked") == 2
+
+
+def test_handed_letter_for_a_folder_without_one_is_locked(config, folder, ats_runs, tmp_path):
+    for name in ("cover-letter.md", "First-Last-Cover-Letter.pdf"):
+        (folder / name).unlink()
+    handed = tmp_path / "letter.pdf"
+    handed.write_text("hand written")
+
+    lock_application(folder, config, DAY, letter_file=handed)
+
+    letter_pdf = folder / "First-Last-Cover-Letter.pdf"
+    assert letter_pdf.read_text() == "hand written"
+    assert is_locked(letter_pdf)
+    assert applied_files(config, folder) == [
+        "resume.md",
+        "First-Last-Resume.pdf",
+        "First-Last-Cover-Letter.pdf",
+    ]
 
 
 def test_missing_pdf_is_reported_before_the_ats_run(config, folder, ats_runs):

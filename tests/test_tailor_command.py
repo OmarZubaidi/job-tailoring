@@ -242,7 +242,7 @@ def test_tailor_folder_drops_junior_roles(junior_config, folder):
 
 @needs_browser
 def test_tailor_folder_writes_every_file(config, folder):
-    result = tailor_folder(folder, config, fake_run, today=date(2026, 11, 21))
+    result = tailor_folder(folder, config, fake_run, today=date(2026, 11, 21), cover_letter=True)
 
     assert result.mode is Mode.LATERAL
     assert result.render.passed
@@ -254,6 +254,28 @@ def test_tailor_folder_writes_every_file(config, folder):
     assert "- Baseline: general" in notes
     assert "- Mode: lateral" in notes
     assert (folder / "First-Last-Resume.pdf").exists()
+    assert (folder / "First-Last-Cover-Letter.pdf").exists()
+
+
+@needs_browser
+def test_tailor_folder_without_a_cover_letter_removes_a_stale_one(config, folder):
+    prompts = []
+
+    def recording_run(prompt: str) -> str:
+        prompts.append(prompt)
+        return fake_run(prompt)
+
+    for name in ("cover-letter.md", "First-Last-Cover-Letter.pdf"):
+        (folder / name).write_text("earlier letter")
+
+    result = tailor_folder(folder, config, recording_run, today=date(2026, 11, 21))
+
+    assert result.render.passed
+    assert result.render.cover_letter_pdf is None
+    assert not (folder / "cover-letter.md").exists()
+    assert not (folder / "First-Last-Cover-Letter.pdf").exists()
+    assert "Cover-Letter" not in (folder / "ats-report.md").read_text()
+    assert len(prompts) == 1
 
 
 @needs_browser

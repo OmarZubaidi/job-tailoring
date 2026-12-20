@@ -22,6 +22,7 @@ from resume_agent.config import Config
 from resume_agent.cover_letter import GeneratedLetter, write_cover_letter
 from resume_agent.data_root import BASELINES_DIR
 from resume_agent.documents import (
+    CoverLetter,
     DocumentError,
     Resume,
     open_placeholders,
@@ -100,7 +101,7 @@ class Mode(StrEnum):
 @dataclass
 class RenderResult:
     resume_pdf: Path
-    cover_letter_pdf: Path
+    cover_letter_pdf: Path | None
     report: Path
     passed: bool
 
@@ -132,27 +133,37 @@ def render_folder(folder: Path, config: Config, draft: bool = False) -> RenderRe
     report = folder / ATS_REPORT
     report.unlink(missing_ok=True)
     resume = parse_resume((folder / RESUME_SOURCE).read_text())
-    letter = parse_cover_letter((folder / COVER_LETTER_SOURCE).read_text())
-    placeholders = open_placeholders(resume.text_lines() + letter.text_lines())
+    letter = cover_letter_in(folder)
+    lines = resume.text_lines() + (letter.text_lines() if letter else [])
+    placeholders = open_placeholders(lines)
     if placeholders and not draft:
         raise DocumentError(
             f"Fill these placeholders before rendering: {', '.join(placeholders)}. "
             "Use --draft to render a template anyway."
         )
     resume_pdf = folder / pdf_name(config.name, RESUME_DOCUMENT)
-    letter_pdf = folder / pdf_name(config.name, COVER_LETTER_DOCUMENT)
-
     render_pdf(resume_html(resume, config), resume_pdf)
-    render_pdf(cover_letter_html(letter, config), letter_pdf)
+    letter_pdf = None
+    if letter:
+        letter_pdf = folder / pdf_name(config.name, COVER_LETTER_DOCUMENT)
+        render_pdf(cover_letter_html(letter, config), letter_pdf)
     passed = write_ats_report(folder, config)
     return RenderResult(resume_pdf, letter_pdf, report, passed)
 
 
+def has_cover_letter(folder: Path) -> bool:
+    return (folder / COVER_LETTER_SOURCE).exists()
+
+
+def cover_letter_in(folder: Path) -> CoverLetter | None:
+    if not has_cover_letter(folder):
+        return None
+    return parse_cover_letter((folder / COVER_LETTER_SOURCE).read_text())
+
+
 def write_ats_report(folder: Path, config: Config) -> bool:
     resume = parse_resume((folder / RESUME_SOURCE).read_text())
-    letter = parse_cover_letter((folder / COVER_LETTER_SOURCE).read_text())
     resume_pdf = folder / pdf_name(config.name, RESUME_DOCUMENT)
-    letter_pdf = folder / pdf_name(config.name, COVER_LETTER_DOCUMENT)
     resume_checks: list[Check] = check_pdf(
         resume_pdf, resume_expected_lines(resume, config), config, REQUIRED_RESUME_HEADINGS
     )
@@ -167,22 +178,24 @@ def write_ats_report(folder: Path, config: Config) -> bool:
                 info=True,
             )
         )
-    letter_checks = check_pdf(letter_pdf, cover_letter_expected_lines(letter, config), config)
-    (folder / ATS_REPORT).write_text(
-        report_markdown(resume_pdf.name, resume_checks)
-        + "\n"
-        + report_markdown(letter_pdf.name, letter_checks)
-    )
+    report = report_markdown(resume_pdf.name, resume_checks)
+    letter_checks: list[Check] = []
+    if letter := cover_letter_in(folder):
+        letter_pdf = folder / pdf_name(config.name, COVER_LETTER_DOCUMENT)
+        letter_checks = check_pdf(letter_pdf, cover_letter_expected_lines(letter, config), config)
+        report += "\n" + report_markdown(letter_pdf.name, letter_checks)
+    (folder / ATS_REPORT).write_text(report)
     return all_passed(resume_checks + letter_checks)
 
 
-def applied_files(config: Config) -> list[str]:
-    return [
-        RESUME_SOURCE,
-        COVER_LETTER_SOURCE,
-        pdf_name(config.name, RESUME_DOCUMENT),
-        pdf_name(config.name, COVER_LETTER_DOCUMENT),
-    ]
+def applied_files(config: Config, folder: Path) -> list[str]:
+    names = [RESUME_SOURCE, pdf_name(config.name, RESUME_DOCUMENT)]
+    letter_pdf = pdf_name(config.name, COVER_LETTER_DOCUMENT)
+    if has_cover_letter(folder):
+        names.append(COVER_LETTER_SOURCE)
+    if has_cover_letter(folder) or (folder / letter_pdf).exists():
+        names.append(letter_pdf)
+    return names
 
 
 def lock_application(
@@ -209,10 +222,10 @@ def lock_application(
         notes.append(f"- {today.isoformat()} `{target.name}` replaced with `{source.name}`\n")
     with (folder / NOTES_FILE).open("a") as file:
         file.writelines(notes)
-    require_files(folder, applied_files(config))
+    require_files(folder, applied_files(config, folder))
 
     passed = write_ats_report(folder, config)
-    lock_applied_files(folder, applied_files(config), today)
+    lock_applied_files(folder, applied_files(config, folder), today)
     return passed
 
 
@@ -364,6 +377,7 @@ def tailor_folder(
     baseline: str | None = None,
     mode: Mode | None = None,
     today: date | None = None,
+    cover_letter: bool = False,
 ) -> TailorResult:
     baseline = baseline or config.default_baseline
     source = baseline_dir(config, baseline)
@@ -392,13 +406,18 @@ def tailor_folder(
     )
     tailored = apply_plan(parse_json_reply(run(prompt)), baseline_resume, bank, ledger)
     tailored.flags.extend(junior_flags)
-    letter = cover_letter_for(
-        listing, resume_markdown(tailored.resume), source, ledger, config, run
-    )
 
     out = output_folder(folder)
     (out / RESUME_SOURCE).write_text(resume_markdown(tailored.resume))
-    (out / COVER_LETTER_SOURCE).write_text(letter.markdown)
+    if cover_letter:
+        letter = cover_letter_for(
+            listing, resume_markdown(tailored.resume), source, ledger, config, run
+        )
+        (out / COVER_LETTER_SOURCE).write_text(letter.markdown)
+        tailored.flags.extend(letter.flags)
+    else:
+        for name in (COVER_LETTER_SOURCE, pdf_name(config.name, COVER_LETTER_DOCUMENT)):
+            (out / name).unlink(missing_ok=True)
     render = render_folder(out, config)
     while page_count(render.resume_pdf) > 1 and drop_lowest_bullet(tailored):
         (out / RESUME_SOURCE).write_text(resume_markdown(tailored.resume))
@@ -406,7 +425,6 @@ def tailor_folder(
     if page_count(render.resume_pdf) > 1:
         tailored.flags.append("Still over one page after trimming every role to 2 bullets")
 
-    tailored.flags.extend(letter.flags)
     (out / DIFF_FILE).write_text(diff_markdown(baseline_resume, tailored, bank))
     (out / NOTES_FILE).write_text(notes_markdown(baseline, mode, config, today or date.today()))
     return TailorResult(folder=out, mode=mode, flags=tailored.flags, render=render)
