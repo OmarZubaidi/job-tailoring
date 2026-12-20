@@ -15,7 +15,16 @@ from resume_agent.config import Config
 from resume_agent.data_root import APPLICATIONS_DIR, STATE_DIR
 from resume_agent.job_listing import ListingError
 from resume_agent.pipeline import TAILOR_ERRORS, Mode, baseline_dir, tailor_folder, triage_folder
-from resume_agent.tracker import MODES, Application, Decision, InboxRow, Stage, Tracker
+from resume_agent.tracker import (
+    MODES,
+    YES,
+    YES_NO,
+    Application,
+    Decision,
+    InboxRow,
+    Stage,
+    Tracker,
+)
 from resume_agent.validation import fetch_usable_listing
 
 FLAGGED = "flagged"
@@ -47,6 +56,8 @@ def fail_row(row: InboxRow, error: Exception, result: InboxResult) -> None:
 def check_row(row: InboxRow, config: Config) -> None:
     if row.mode and row.mode not in MODES:
         raise InboxError(f"Mode {row.mode!r} must be one of: {', '.join(MODES)}")
+    if row.cover_letter and row.cover_letter not in YES_NO:
+        raise InboxError(f"Cover Letter {row.cover_letter!r} must be one of: {', '.join(YES_NO)}")
     if row.baseline and not baseline_dir(config, row.baseline).is_dir():
         raise InboxError(f"No baseline named {row.baseline!r}")
 
@@ -91,9 +102,17 @@ def tailor_row(
     run: Callable[[str], str],
     today: date,
 ) -> Application:
+    check_row(row, config)
     folder = config.data_root / APPLICATIONS_DIR / row.folder
     baseline = row.baseline or config.default_baseline
-    result = tailor_folder(folder, config, run, baseline, Mode(row.mode) if row.mode else None)
+    result = tailor_folder(
+        folder,
+        config,
+        run,
+        baseline,
+        Mode(row.mode) if row.mode else None,
+        cover_letter=row.cover_letter == YES,
+    )
     notes = []
     if not result.render.passed:
         notes.append("ATS FAIL, see ats-report.md")

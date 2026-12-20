@@ -153,7 +153,9 @@ def render(
         typer.echo(str(error), err=True)
         raise typer.Exit(1) from error
 
-    typer.echo(f"Wrote {result.resume_pdf}\nWrote {result.cover_letter_pdf}")
+    for pdf in (result.resume_pdf, result.cover_letter_pdf):
+        if pdf:
+            typer.echo(f"Wrote {pdf}")
     typer.echo(f"ATS {'PASS' if result.passed else 'FAIL'}: {result.report}")
     if not result.passed:
         raise typer.Exit(1)
@@ -216,11 +218,14 @@ def tailor(
     mode: Annotated[
         Mode | None, typer.Option(help="upward or lateral; detected from the listing if unset.")
     ] = None,
+    cover_letter: Annotated[bool, typer.Option(help="Also write a cover letter.")] = False,
 ) -> None:
-    """Tailor the resume and cover letter to a listing, then render them."""
+    """Tailor the resume, and the cover letter if asked, to a listing, then render them."""
     config = load_config_or_exit()
     try:
-        result = tailor_folder(folder, config, llm_runner(config), baseline, mode)
+        result = tailor_folder(
+            folder, config, llm_runner(config), baseline, mode, cover_letter=cover_letter
+        )
     except TAILOR_ERRORS as error:
         typer.echo(str(error), err=True)
         raise typer.Exit(1) from error
@@ -376,6 +381,14 @@ def run_sync(config: Config) -> None:
             typer.echo(f"{error}\nProgress up to the last finished step is saved.", err=True)
             notify(SYNC_STOPPED)
             raise typer.Exit(1) from error
+    elif tracker.missing_columns:
+        try:
+            save_tracker(tracker, config)
+        except (GuardError, TrackerError) as error:
+            typer.echo(str(error), err=True)
+            notify(SYNC_STOPPED)
+            raise typer.Exit(1) from error
+        typer.echo("Added the workbook's new columns.")
     if message := problems_message(len(stages.failures) + len(result.failed), len(result.flagged)):
         notify(message)
     echo_inbox_result(result)
@@ -442,7 +455,7 @@ def record_update(
         def lock_files() -> bool | None:
             if stage not in LOCKING_STAGES or not folder:
                 return None
-            names = applied_files(config)
+            names = applied_files(config, folder)
             if stage != Stage.APPLIED and (
                 not all((folder / name).exists() for name in names)
                 or all(is_locked(folder / name) for name in names)

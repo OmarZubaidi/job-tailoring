@@ -38,6 +38,8 @@ APPLICATIONS_LINK_PREFIX = f"{APPLICATIONS_DIR}/"
 PERCENT_FORMAT = "0%"
 INTERESTED = "Interested"
 MODES = ("upward", "lateral")
+YES = "yes"
+YES_NO = (YES, "no")
 BLANK_INBOX_ROWS = 20
 ZOOM_PERCENT = 150
 
@@ -138,6 +140,7 @@ INBOX = Layout(
         "URL",
         "Mode",
         "Baseline",
+        "Cover Letter",
         "Decision",
         "Status",
         "ID",
@@ -150,6 +153,7 @@ INBOX = Layout(
         "URL": 50,
         "Mode": 8,
         "Baseline": 10,
+        "Cover Letter": 12,
         "Decision": 9,
         "Status": 9,
         **dict.fromkeys(ID_COLUMNS, ID_WIDTH),
@@ -157,8 +161,8 @@ INBOX = Layout(
         "Role": 28,
         "Reason": 50,
     },
-    inputs=frozenset({"URL", "Mode", "Baseline", "Decision"}),
-    added=frozenset({"Decision"}),
+    inputs=frozenset({"URL", "Mode", "Baseline", "Cover Letter", "Decision"}),
+    added=frozenset({"Cover Letter", "Decision"}),
 )
 
 
@@ -220,6 +224,7 @@ class InboxRow:
     url: str
     mode: str = ""
     baseline: str = ""
+    cover_letter: str = ""
     decision: str = ""
     status: str = ""
     id: int | None = None
@@ -234,6 +239,7 @@ class Tracker:
     applications: list[Application] = field(default_factory=list)
     inbox: list[InboxRow] = field(default_factory=list)
     loaded_version: int | None = field(default=None, compare=False)
+    missing_columns: bool = field(default=False, compare=False)
 
 
 def status_formula(row: int) -> str:
@@ -376,6 +382,7 @@ def write_inbox(sheet: Worksheet, rows: list[InboxRow], baselines: list[str]) ->
             "URL": item.url,
             "Mode": item.mode,
             "Baseline": item.baseline,
+            "Cover Letter": item.cover_letter,
             "Decision": item.decision,
             "Status": item.status,
             "ID": item.id,
@@ -393,7 +400,13 @@ def write_inbox(sheet: Worksheet, rows: list[InboxRow], baselines: list[str]) ->
         for name in INBOX.columns:
             set_cell(sheet, row, INBOX, name)
 
-    for name, choices in (("Mode", MODES), ("Baseline", baselines), ("Decision", tuple(Decision))):
+    dropdowns = (
+        ("Mode", MODES),
+        ("Baseline", baselines),
+        ("Cover Letter", YES_NO),
+        ("Decision", tuple(Decision)),
+    )
+    for name, choices in dropdowns:
         listed = ",".join(choices)
         if not choices or "," in "".join(choices) or len(listed) > MAX_LIST_LENGTH:
             continue
@@ -525,9 +538,8 @@ def sheet_rows(workbook, name: str, layout: Layout) -> list[tuple[int, dict]]:
         raise TrackerError(f"Workbook has no {name!r} sheet. Was it made by `resume_agent init`?")
     sheet = workbook[name]
     header = [cell_text(cell.value) for cell in sheet[1]]
-    expected = (layout.columns, tuple(c for c in layout.columns if c not in layout.added))
-    current = next((cols for cols in expected if tuple(header[: len(cols)]) == cols), None)
-    if current is None:
+    current = tuple(c for c in layout.columns if c in header or c not in layout.added)
+    if tuple(header[: len(current)]) != current:
         raise TrackerError(f"{name} sheet columns changed. Expected: {', '.join(layout.columns)}")
     positions = {column: header.index(column) for column in current}
     rows = []
@@ -569,6 +581,7 @@ def read_inbox_row(number: int, record: dict) -> InboxRow:
         url=cell_text(record["URL"]),
         mode=cell_text(record["Mode"]).lower(),
         baseline=cell_text(record["Baseline"]),
+        cover_letter=cell_text(record["Cover Letter"]).lower(),
         decision=cell_text(record["Decision"]).lower(),
         status=cell_text(record["Status"]).lower(),
         id=cell_id(record["ID"], f"{INBOX_SHEET} row {number}"),
@@ -584,6 +597,11 @@ def load_tracker(path: Path) -> Tracker:
         raise TrackerError(f"No workbook at {path}. Run `resume_agent init`.")
     loaded_version = path.stat().st_mtime_ns
     workbook = load_workbook(path)
+    headers = [
+        (layout, {cell_text(cell.value) for cell in workbook[name][1]})
+        for name, layout in ((APPLICATIONS_SHEET, APPLICATIONS), (INBOX_SHEET, INBOX))
+        if name in workbook.sheetnames
+    ]
     return Tracker(
         applications=[
             read_application(number, record)
@@ -594,6 +612,7 @@ def load_tracker(path: Path) -> Tracker:
             for number, record in sheet_rows(workbook, INBOX_SHEET, INBOX)
         ],
         loaded_version=loaded_version,
+        missing_columns=any(not set(layout.columns) <= header for layout, header in headers),
     )
 
 

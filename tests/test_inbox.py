@@ -4,19 +4,28 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from openpyxl import load_workbook
 from typer.testing import CliRunner
 
 from resume_agent import cli, inbox, validation
 from resume_agent.cli import app
 from resume_agent.config import Config
 from resume_agent.guards.rules import excel_lock_file
-from resume_agent.inbox import FAILED, FLAGGED, process_inbox, sync_inbox
+from resume_agent.inbox import FAILED, FLAGGED, process_inbox, review_rows, sync_inbox
 from resume_agent.job_listing import Listing, ListingError, save_listing
 from resume_agent.notify import SYNC_STOPPED
 from resume_agent.pipeline import Mode
 from resume_agent.sync import SYNC_STATE, SyncResult
 from resume_agent.tailor import TailorError
-from resume_agent.tracker import InboxRow, Tracker, load_tracker, save_tracker, workbook_path
+from resume_agent.tracker import (
+    INBOX,
+    Decision,
+    InboxRow,
+    Tracker,
+    load_tracker,
+    save_tracker,
+    workbook_path,
+)
 
 TODAY = date(2026, 11, 21)
 CLEAR_URL = "https://jobs.example.com/acme/1"
@@ -40,6 +49,7 @@ def calls(monkeypatch) -> dict[str, list]:
     calls = {
         "fetch": [],
         "tailor": [],
+        "cover_letter": [],
     }
 
     def fake_fetch(url: str, out_dir: Path, chrome: bool = False) -> Listing:
@@ -49,8 +59,9 @@ def calls(monkeypatch) -> dict[str, list]:
         _, role, text = LISTINGS[url]
         return save_listing(Listing(source=url, title=role, text=text), out_dir)
 
-    def fake_tailor(folder, config, run, baseline, mode):
+    def fake_tailor(folder, config, run, baseline, mode, cover_letter=False):
         calls["tailor"].append(folder.name)
+        calls["cover_letter"].append(cover_letter)
         (folder / "resume.md").write_text("tailored")
         return SimpleNamespace(
             mode=mode or Mode.LATERAL,
@@ -154,7 +165,7 @@ def test_failed_tailor_resumes_without_refetching(config, calls, monkeypatch):
     tracker = Tracker(inbox=[InboxRow(url=CLEAR_URL)])
     real_tailor = inbox.tailor_folder
 
-    def broken_tailor(*args):
+    def broken_tailor(*args, **kwargs):
         raise TailorError(["plan invented a number"])
 
     monkeypatch.setattr(inbox, "tailor_folder", broken_tailor)
@@ -212,6 +223,24 @@ def test_bad_mode_and_baseline_fail_the_row(config, calls):
     assert calls["fetch"] == []
 
 
+def test_cover_letter_only_when_the_row_says_yes(config, calls):
+    rows = [InboxRow(url=CLEAR_URL, cover_letter=answer) for answer in ("yes", "", "no")]
+    tracker = Tracker(inbox=rows)
+
+    run(tracker, config)
+
+    assert calls["cover_letter"] == [True, False, False]
+
+
+def test_unknown_cover_letter_answer_fails_the_row(config, calls):
+    tracker = Tracker(inbox=[InboxRow(url=CLEAR_URL, cover_letter="maybe")])
+
+    result = run(tracker, config)
+
+    assert [row.reason for row in result.failed] == ["Cover Letter 'maybe' must be one of: yes, no"]
+    assert calls["fetch"] == []
+
+
 def test_inbox_command_lists_flagged_jobs(config, calls, monkeypatch):
     monkeypatch.setattr(cli, "run_prompt", lambda _, prompt: fake_llm(prompt))
     save_tracker(Tracker(inbox=[InboxRow(url=FLAGGED_URL)]), config)
@@ -247,6 +276,17 @@ def test_review_proceed_tailors_and_drop_skips(config, calls, monkeypatch, fixed
     assert [app.status for app in saved.applications] == ["Interested", "Skipped"]
     skipped_folder = config.data_root / "applications" / saved.applications[1].folder
     assert (skipped_folder / "timeline.md").read_text().endswith("- 2026-11-21 Skipped\n")
+
+
+def test_proceed_with_an_unknown_cover_letter_answer_fails_the_row(config, calls):
+    tracker = Tracker(inbox=[InboxRow(url=FLAGGED_URL)])
+    run(tracker, config)
+    tracker.inbox[0].cover_letter = "y"
+
+    result = review_rows(tracker, [1], Decision.PROCEED, config, fake_llm, TODAY, lambda: None)
+
+    assert [row.reason for row in result.failed] == ["Cover Letter 'y' must be one of: yes, no"]
+    assert calls["tailor"] == []
 
 
 def test_review_ignores_repeated_ids(config, calls, fixed_today):
@@ -348,6 +388,20 @@ def test_sync_command_leaves_the_inbox_while_excel_is_open(config, calls, monkey
     assert closed_run.exit_code == 0, closed_run.output
     assert "Interested: 00001  Acme Health - Software Engineer" in closed_run.output
     assert load_tracker(workbook_path(config.data_root)).inbox == []
+
+
+def test_sync_command_adds_missing_columns_once_excel_is_closed(config, calls):
+    save_tracker(Tracker(), config)
+    path = workbook_path(config.data_root)
+    workbook = load_workbook(path)
+    workbook["Inbox"].delete_cols(INBOX.columns.index("Cover Letter") + 1)
+    workbook.save(path)
+
+    result = CliRunner().invoke(app, ["sync"])
+
+    assert result.exit_code == 0, result.output
+    assert "Added the workbook's new columns." in result.output
+    assert not load_tracker(path).missing_columns
 
 
 def test_sync_command_notifies_failed_and_flagged_rows(config, calls, monkeypatch, notifications):

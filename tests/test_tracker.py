@@ -176,11 +176,11 @@ def test_ignored_errors_go_before_later_elements():
     assert with_ignored_errors(xml).index("<ignoredErrors>") == xml.index("<tableParts")
 
 
-def test_inbox_offers_mode_baseline_and_decision_choices(path, saved):
+def test_inbox_offers_a_dropdown_for_each_choice_column(path, saved):
     inbox = load_workbook(path)[INBOX_SHEET]
 
     choices = {validation.formula1 for validation in inbox.data_validations.dataValidation}
-    assert choices == {'"upward,lateral"', '"general"', '"proceed,drop"'}
+    assert choices == {'"upward,lateral"', '"general"', '"yes,no"', '"proceed,drop"'}
 
 
 def test_column_inserted_between_known_ones_is_refused(path, saved):
@@ -193,15 +193,31 @@ def test_column_inserted_between_known_ones_is_refused(path, saved):
         load_tracker(path)
 
 
-def test_inbox_without_decision_column_still_loads(path, saved):
+@pytest.mark.parametrize(
+    "missing", [("Decision",), ("Cover Letter",), ("Cover Letter", "Decision")]
+)
+def test_inbox_without_added_columns_still_loads(config, path, saved, missing):
     workbook = load_workbook(path)
-    workbook[INBOX_SHEET].delete_cols(INBOX.columns.index("Decision") + 1)
+    for column in sorted(missing, key=INBOX.columns.index, reverse=True):
+        workbook[INBOX_SHEET].delete_cols(INBOX.columns.index(column) + 1)
     workbook.save(path)
 
-    rows = load_tracker(path).inbox
+    loaded = load_tracker(path)
+    rows = loaded.inbox
 
-    assert all(row.decision == "" for row in rows)
+    assert loaded.missing_columns
+    assert all(row.decision == "" and row.cover_letter == "" for row in rows)
+    save_tracker(loaded, config, TODAY)
+    assert not load_tracker(path).missing_columns
     assert [row.url for row in rows] == [row.url for row in saved.inbox]
+
+
+def test_inbox_cover_letter_round_trips(config, path):
+    save_tracker(
+        Tracker(inbox=[InboxRow(url="https://jobs.acme.com/1", cover_letter="yes")]), config, TODAY
+    )
+
+    assert load_tracker(path).inbox[0].cover_letter == "yes"
 
 
 def test_overview_weeks_run_newest_first_from_first_applied_week(acme):
