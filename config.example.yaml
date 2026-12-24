@@ -20,3 +20,5 @@ apply_on_my_behalf: false
 llm:
   provider: claude-code
   model: null
+  url: "http://localhost:11434"
+  context_tokens: 16384

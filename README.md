@@ -68,8 +68,12 @@ Several open applications at one company? The agent shows a short pick list and 
    folder; it also runs at login).
 
 The AI steps use your Claude subscription through `claude` (the one on your PATH, else the one
-bundled with Claude Desktop or the VS Code extension; no API key), or a local Ollama / LM Studio
-model, set by `llm.provider` in `config.yaml`.
+bundled with Claude Desktop or the VS Code extension; no API key), or an Ollama / LM Studio
+model, set by `llm.provider` in `config.yaml`. For Ollama:
+
+- `llm.model` names the model
+- `llm.url` is the server's address, on this computer or another you run (over Tailscale, say)
+- `llm.context_tokens` is the context size to ask for, or `null` to keep the server's own
 
 ## Developer
 

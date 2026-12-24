@@ -54,8 +54,8 @@ day. When `update` prints a pick list, show it to the user and rerun with the `-
 - Tests and examples use invented people and companies (Jane Doe, Acme Health, Globex). Personal
   data, PDFs, workbooks and listings stay out of the repo; the pre-commit guard blocks them.
 - An LLM call that sees listing text runs with zero tools: `claude -p --tools ""
-  --strict-mcp-config`, or Ollama / LM Studio over localhost HTTP (`llm.py`). Providers are
-  subscription or local only.
+  --strict-mcp-config`, or plain HTTP to LM Studio on localhost or to Ollama at `llm.url`, a
+  server the user runs (`llm.py`). Providers are subscription or self-hosted only.
 - Workbook writes go through `tracker.check_saveable` (Excel lock and changed-since-load checks).
   Stage changes go through `stages.save_stage`; `sync` applies sheet edits idempotently and saves
   only when it changed something, since its own save retriggers the launchd watcher.

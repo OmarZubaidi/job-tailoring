@@ -1,3 +1,4 @@
+import http.client
 import json
 import os
 import re
@@ -8,7 +9,7 @@ import urllib.request
 from collections.abc import Callable
 from pathlib import Path
 
-from resume_agent.config import Config, Provider
+from resume_agent.config import Config, LlmConfig, Provider
 
 TIMEOUT_SECONDS = 600
 PAY_PER_USE_KEYS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY")
@@ -16,11 +17,9 @@ DESKTOP_CLAUDE = (
     "Library/Application Support/Claude/claude-code/*/*/claude.app/Contents/MacOS/claude"
 )
 VSCODE_CLAUDE = ".vscode/extensions/anthropic.claude-code-*/resources/native-binary/claude"
-OLLAMA_URL = "http://localhost:11434/api/generate"
 LMSTUDIO_URL = "http://localhost:1234/v1/chat/completions"
 VERSION = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 NO_MCP = ("--strict-mcp-config",)
-OLLAMA_CONTEXT_TOKENS = 16_384
 
 
 class LlmError(Exception):
@@ -87,15 +86,15 @@ def post_json(url: str, payload: dict) -> dict:
             return json.loads(response.read())
     except json.JSONDecodeError as error:
         raise LlmError(f"{url} did not return JSON: {error}") from error
-    except (urllib.error.URLError, TimeoutError) as error:
-        message = f"Could not reach {url}; is the local model server running? {error}"
+    except (OSError, http.client.HTTPException) as error:
+        message = f"Could not reach {url}; is the model server running? {error}"
         raise LlmError(message) from error
 
 
-def claude_code(prompt: str, model: str | None) -> str:
+def claude_code(prompt: str, settings: LlmConfig) -> str:
     # Listings are untrusted text, so the model gets no tools to act on what they say.
     command = [str(find_claude()), "-p", "--output-format", "text", "--tools", "", *NO_MCP]
-    return run_cli(command + (["--model", model] if model else []), prompt)
+    return run_cli(command + (["--model", settings.model] if settings.model else []), prompt)
 
 
 def reply_field(reply: dict, *path: str | int) -> str:
@@ -104,24 +103,28 @@ def reply_field(reply: dict, *path: str | int) -> str:
             reply = reply[key]
         return str(reply).strip()
     except (KeyError, IndexError, TypeError) as error:
-        raise LlmError(f"Unexpected reply from the local model server: {reply}") from error
+        raise LlmError(f"Unexpected reply from the model server: {reply}") from error
 
 
-def ollama(prompt: str, model: str | None) -> str:
-    if not model:
+def ollama(prompt: str, settings: LlmConfig) -> str:
+    if not settings.model:
         raise LlmError("Set llm.model in config.yaml to an Ollama model name")
     payload = {
-        "model": model,
+        "model": settings.model,
         "prompt": prompt,
         "stream": False,
-        "options": {"num_ctx": OLLAMA_CONTEXT_TOKENS},
+        # a thinking model spends minutes reasoning before the reply these prompts ask for
+        "think": False,
     }
-    return reply_field(post_json(OLLAMA_URL, payload), "response")
+    if settings.context_tokens:
+        payload["options"] = {"num_ctx": settings.context_tokens}
+    url = f"{settings.url.rstrip('/')}/api/generate"
+    return reply_field(post_json(url, payload), "response")
 
 
-def lmstudio(prompt: str, model: str | None) -> str:
+def lmstudio(prompt: str, settings: LlmConfig) -> str:
     payload = {
-        "model": model or "local-model",
+        "model": settings.model or "local-model",
         "messages": [
             {
                 "role": "user",
@@ -132,7 +135,7 @@ def lmstudio(prompt: str, model: str | None) -> str:
     return reply_field(post_json(LMSTUDIO_URL, payload), "choices", 0, "message", "content")
 
 
-PROVIDERS: dict[Provider, Callable[[str, str | None], str]] = {
+PROVIDERS: dict[Provider, Callable[[str, LlmConfig], str]] = {
     Provider.CLAUDE_CODE: claude_code,
     Provider.OLLAMA: ollama,
     Provider.LMSTUDIO: lmstudio,
@@ -140,4 +143,4 @@ PROVIDERS: dict[Provider, Callable[[str, str | None], str]] = {
 
 
 def run_prompt(config: Config, prompt: str) -> str:
-    return PROVIDERS[config.llm.provider](prompt, config.llm.model)
+    return PROVIDERS[config.llm.provider](prompt, config.llm)

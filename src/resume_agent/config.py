@@ -3,11 +3,13 @@ import os
 import re
 from enum import StrEnum
 from pathlib import Path
+from urllib.parse import urlparse
 
 import yaml
 from pydantic import (
     BaseModel,
     ConfigDict,
+    PositiveInt,
     ValidationError,
     ValidationInfo,
     field_validator,
@@ -43,6 +45,16 @@ class Links(StrictModel):
 class LlmConfig(StrictModel):
     provider: Provider
     model: str | None
+    url: str
+    context_tokens: PositiveInt | None
+
+    @field_validator("url")
+    @classmethod
+    def check_url(cls, value: str) -> str:
+        parts = urlparse(value)
+        if parts.scheme not in ("http", "https") or not parts.netloc:
+            raise ValueError(f"must start with http:// or https://, got {value!r}")
+        return value
 
 
 class JuniorListing(StrictModel):
