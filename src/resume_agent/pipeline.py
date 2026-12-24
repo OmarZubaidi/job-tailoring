@@ -18,7 +18,7 @@ from resume_agent.ats import (
     resume_expected_lines,
 )
 from resume_agent.browser import BrowserError
-from resume_agent.config import Config
+from resume_agent.config import Config, LlmConfig
 from resume_agent.cover_letter import GeneratedLetter, write_cover_letter
 from resume_agent.data_root import BASELINES_DIR
 from resume_agent.documents import (
@@ -91,6 +91,7 @@ TAILORING_RULES = "tailoring-rules.md"
 VOICE_FILE = "style/voice.md"
 STORY_NOTES = "story-notes.md"
 NO_EXTRA_RULES = "None."
+COMPARE_DIR = "compare"
 
 
 class Mode(StrEnum):
@@ -302,6 +303,10 @@ def listing_ledger(source: Path, dropped: list[str], config: Config) -> Ledger:
     )
 
 
+def model_name(llm: LlmConfig) -> str:
+    return f"{llm.provider.value} ({llm.model or 'default model'})"
+
+
 def notes_markdown(baseline: str, mode: Mode, config: Config, today: date) -> str:
     return "\n".join(
         [
@@ -310,7 +315,7 @@ def notes_markdown(baseline: str, mode: Mode, config: Config, today: date) -> st
             f"- Tailored: {today.isoformat()}",
             f"- Baseline: {baseline}",
             f"- Mode: {mode.value}",
-            f"- Provider: {config.llm.provider.value} ({config.llm.model or 'default model'})",
+            f"- Provider: {model_name(config.llm)}",
             "",
         ]
     )
@@ -428,6 +433,25 @@ def tailor_folder(
     (out / DIFF_FILE).write_text(diff_markdown(baseline_resume, tailored, bank))
     (out / NOTES_FILE).write_text(notes_markdown(baseline, mode, config, today or date.today()))
     return TailorResult(folder=out, mode=mode, flags=tailored.flags, render=render)
+
+
+def compare_side(
+    folder: Path,
+    config: Config,
+    run: Callable[[str], str],
+    baseline: str | None = None,
+) -> tuple[Triage, TailorResult]:
+    """Triage and tailor a copy of the listing under compare/, named for the model that wrote it."""
+    listing_text = (folder / LISTING_MD).read_text()
+    model = re.sub(r"[^\w.-]+", "-", config.llm.model or "")
+    label = "-".join(part for part in (config.llm.provider.value, model) if part)
+    side = folder / COMPARE_DIR / label
+    if side.exists():
+        shutil.rmtree(side)
+    side.mkdir(parents=True)
+    (side / LISTING_MD).write_text(listing_text)
+    triage = triage_folder(read_listing(side / LISTING_MD), side, config, run, baseline)
+    return triage, tailor_folder(side, config, run, baseline, cover_letter=True)
 
 
 def page_count(pdf: Path) -> int:

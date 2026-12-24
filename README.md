@@ -88,6 +88,7 @@ it as a Claude skill.
 | `fetch OUT_DIR --url URL \| --pdf FILE` | Saves, validates and triages one listing |
 | `tailor FOLDER [--baseline] [--mode] [--cover-letter]` | Tailors to a fetched listing, then renders; the cover letter only with `--cover-letter` |
 | `letter FOLDER [--baseline]` | Drafts only a cover letter into `FOLDER/drafts/cover-letter-NN.md` |
+| `compare FOLDER --provider NAME [--model NAME] [--baseline]` | Triages and tailors with your model and another, into `FOLDER/compare/` |
 | `sync` | Acts on stage dates, new Inbox rows and Decision cells in the workbook |
 | `inbox` | Processes every new or failed Inbox row |
 | `review proceed\|drop ID...` | Decides flagged Inbox jobs |

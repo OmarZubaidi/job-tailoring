@@ -12,6 +12,7 @@ from resume_agent.config import Config
 from resume_agent.cover_letter import years_in_words
 from resume_agent.documents import parse_resume
 from resume_agent.guards.rules import lock_applied_files
+from resume_agent.llm import LlmError
 from resume_agent.pipeline import (
     Mode,
     detect_mode,
@@ -100,6 +101,133 @@ def folder(tmp_path) -> Path:
 
 def fake_run(prompt: str) -> str:
     return json.dumps(PLAN) if "Tailor a resume" in prompt else LETTER
+
+
+def compare_replies(prompt: str) -> str:
+    if "hard requirements" in prompt:
+        return json.dumps({"company": "Acme Health", "role": "Backend Engineer"})
+    return fake_run(prompt)
+
+
+@needs_browser
+def test_compare_writes_each_side_apart_and_leaves_the_folder_alone(
+    monkeypatch, config, config_data, write_config, folder
+):
+    write_config(config_data)
+    used = []
+
+    def run_prompt(side, prompt):
+        used.append((side.llm.provider.value, side.llm.model))
+        return compare_replies(prompt)
+
+    monkeypatch.setattr(cli, "run_prompt", run_prompt)
+    before = sorted(path.name for path in folder.iterdir())
+
+    result = CliRunner().invoke(
+        app, ["compare", str(folder), "--provider", "ollama", "--model", "qwen3.5:9b"]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert set(used) == {("claude-code", None), ("ollama", "qwen3.5:9b")}
+    for label in ("claude-code", "ollama-qwen3.5-9b"):
+        side = folder / "compare" / label
+        assert (side / "resume.md").is_file()
+        assert (side / "cover-letter.md").is_file()
+        assert (side / "triage.md").is_file()
+    assert sorted(path.name for path in folder.iterdir()) == sorted([*before, "compare"])
+
+
+@needs_browser
+def test_compare_reports_a_failing_side_and_finishes_the_other(
+    monkeypatch, config, config_data, write_config, folder
+):
+    write_config(config_data)
+
+    def run_prompt(side, prompt):
+        if side.llm.provider.value == "ollama":
+            raise LlmError("Could not reach the model server")
+        return compare_replies(prompt)
+
+    monkeypatch.setattr(cli, "run_prompt", run_prompt)
+
+    result = CliRunner().invoke(
+        app, ["compare", str(folder), "--provider", "ollama", "--model", "qwen3.5:9b"]
+    )
+
+    assert result.exit_code == 1
+    assert "Could not reach the model server" in result.output
+    assert (folder / "compare" / "claude-code" / "resume.md").is_file()
+
+
+def run_compare(monkeypatch, folder, *options, reply=compare_replies):
+    monkeypatch.setattr(cli, "run_prompt", lambda _, prompt: reply(prompt))
+    return CliRunner().invoke(app, ["compare", str(folder), *options])
+
+
+@pytest.mark.parametrize(
+    ("options", "message"),
+    [
+        (["--provider", "claude-code"], "already your configured model"),
+        (["--provider", "ollama"], "Pass --model"),
+    ],
+)
+def test_compare_refuses_options_before_running_anything(
+    monkeypatch, config, config_data, write_config, folder, options, message
+):
+    write_config(config_data)
+
+    result = run_compare(monkeypatch, folder, *options, reply=no_call)
+
+    assert result.exit_code == 1
+    assert message in result.output
+    assert not (folder / "compare").exists()
+
+
+def test_compare_creates_nothing_for_a_mistyped_folder(
+    monkeypatch, config, config_data, write_config, tmp_path
+):
+    write_config(config_data)
+    missing = tmp_path / "jbo"
+
+    result = run_compare(
+        monkeypatch, missing, "--provider", "ollama", "--model", "llama3", reply=no_call
+    )
+
+    assert result.exit_code == 1
+    assert not missing.exists()
+
+
+@needs_browser
+def test_compare_reports_triage_and_a_skipped_fit_check(
+    monkeypatch, config, config_data, write_config, folder
+):
+    write_config(config_data)
+
+    def reply(prompt: str) -> str:
+        return "not json" if "hard requirements" in prompt else fake_run(prompt)
+
+    result = run_compare(
+        monkeypatch, folder, "--provider", "ollama", "--model", "llama3", reply=reply
+    )
+
+    assert "triage CLEAR" in result.output
+    assert "Fit check skipped" in result.output
+
+
+def test_compare_rerun_drops_the_last_run(monkeypatch, config, config_data, write_config, folder):
+    write_config(config_data)
+    stale = folder / "compare" / "claude-code" / "resume.md"
+    stale.parent.mkdir(parents=True)
+    stale.write_text("old")
+
+    def reply(prompt: str) -> str:
+        if "Tailor a resume" in prompt:
+            raise LlmError("usage limit")
+        return compare_replies(prompt)
+
+    run_compare(monkeypatch, folder, "--provider", "ollama", "--model", "llama3", reply=reply)
+
+    assert not stale.exists()
 
 
 def years_reply(years_max: int | None):
