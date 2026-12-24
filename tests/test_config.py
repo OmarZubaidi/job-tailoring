@@ -92,6 +92,28 @@ def test_non_mapping_yaml(tmp_path):
             },
             "api_key",
         ),
+        (
+            {
+                "llm": {
+                    "provider": "ollama",
+                    "model": "llama3",
+                    "url": "mini.example.ts.net",
+                    "context_tokens": None,
+                },
+            },
+            "llm.url",
+        ),
+        (
+            {
+                "llm": {
+                    "provider": "ollama",
+                    "model": "llama3",
+                    "url": "http://localhost:11434",
+                    "context_tokens": 0,
+                },
+            },
+            "llm.context_tokens",
+        ),
     ],
 )
 def test_invalid_fields(config_data, write_config, change, message):

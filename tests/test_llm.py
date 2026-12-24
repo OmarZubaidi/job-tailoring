@@ -1,3 +1,4 @@
+import http.client
 import io
 import json
 import subprocess
@@ -29,13 +30,15 @@ def no_claude_on_path(monkeypatch):
     monkeypatch.setattr(llm.shutil, "which", lambda _: None)
 
 
-def config_with(config_data, provider: Provider, model: str | None = None) -> Config:
+def config_with(config_data, provider: Provider, model: str | None = None, **llm_keys) -> Config:
     return Config(
         **{
             **config_data,
             "llm": {
+                **config_data["llm"],
                 "provider": provider.value,
                 "model": model,
+                **llm_keys,
             },
         }
     )
@@ -146,7 +149,8 @@ def test_ollama_requires_model(config_data):
         run_prompt(config_with(config_data, Provider.OLLAMA), "Hi")
 
 
-def test_ollama_posts_to_localhost(monkeypatch, config_data):
+@pytest.fixture
+def ollama_requests(monkeypatch):
     requests = []
 
     def fake_urlopen(request, timeout):
@@ -154,14 +158,40 @@ def test_ollama_posts_to_localhost(monkeypatch, config_data):
         return io.BytesIO(json.dumps({"response": " done "}).encode())
 
     monkeypatch.setattr(llm.urllib.request, "urlopen", fake_urlopen)
+    return requests
 
-    output = run_prompt(config_with(config_data, Provider.OLLAMA, "llama3"), "Hi")
 
-    payload = json.loads(requests[0].data)
+@pytest.mark.parametrize("url", ["http://localhost:11434", "https://mini.example.ts.net/"])
+def test_ollama_posts_to_the_configured_url(ollama_requests, config_data, url):
+    config = config_with(config_data, Provider.OLLAMA, "llama3", url=url)
+
+    output = run_prompt(config, "Hi")
+
+    payload = json.loads(ollama_requests[0].data)
     assert output == "done"
-    assert requests[0].full_url == "http://localhost:11434/api/generate"
+    assert ollama_requests[0].full_url == f"{url.rstrip('/')}/api/generate"
     assert payload["model"] == "llama3"
-    assert payload["options"]["num_ctx"] >= 16_384
+    assert payload["think"] is False
+
+
+@pytest.mark.parametrize(("context", "options"), [(16_384, {"num_ctx": 16_384}), (None, None)])
+def test_ollama_context_size_is_sent_only_when_set(ollama_requests, config_data, context, options):
+    config = config_with(config_data, Provider.OLLAMA, "llama3", context_tokens=context)
+
+    run_prompt(config, "Hi")
+
+    assert json.loads(ollama_requests[0].data).get("options") == options
+
+
+@pytest.mark.parametrize("error", [ConnectionResetError("reset"), http.client.IncompleteRead(b"")])
+def test_dropped_connection_is_an_llm_error(monkeypatch, config_data, error):
+    def fake_urlopen(request, timeout):
+        raise error
+
+    monkeypatch.setattr(llm.urllib.request, "urlopen", fake_urlopen)
+
+    with pytest.raises(LlmError, match="Could not reach"):
+        run_prompt(config_with(config_data, Provider.OLLAMA, "llama3"), "Hi")
 
 
 @pytest.mark.parametrize("body", [b"not json", b'{"unexpected": true}'])
@@ -178,5 +208,5 @@ def test_unreachable_local_server(monkeypatch, config_data):
 
     monkeypatch.setattr(llm.urllib.request, "urlopen", refuse)
 
-    with pytest.raises(LlmError, match="is the local model server running"):
+    with pytest.raises(LlmError, match="is the model server running"):
         run_prompt(config_with(config_data, Provider.LMSTUDIO), "Hi")

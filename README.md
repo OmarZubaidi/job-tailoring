@@ -68,8 +68,49 @@ Several open applications at one company? The agent shows a short pick list and 
    folder; it also runs at login).
 
 The AI steps use your Claude subscription through `claude` (the one on your PATH, else the one
-bundled with Claude Desktop or the VS Code extension; no API key), or a local Ollama / LM Studio
-model, set by `llm.provider` in `config.yaml`.
+bundled with Claude Desktop or the VS Code extension; no API key), or an Ollama / LM Studio
+model, set by `llm.provider` in `config.yaml`. For Ollama:
+
+- `llm.model` names the model
+- `llm.url` is the server's address, on this computer or another you run (over Tailscale, say)
+- `llm.context_tokens` is the context size to ask for, or `null` to keep the server's own
+
+## When Claude hits its limit
+
+Switch to your Ollama server until the limit resets. Both files and commands are in this repo's
+folder.
+
+1. Open `config.yaml`.
+2. Under `llm:`, change these two lines and leave `url` and `context_tokens` as they are:
+
+   ```yaml
+   provider: ollama
+   model: qwen3.5:9b-q8_0
+   ```
+
+3. Check the file:
+
+   ```sh
+   .venv/bin/resume_agent config check
+   ```
+
+4. Retry the rows that failed. New rows in the workbook use Ollama too.
+
+   ```sh
+   .venv/bin/resume_agent inbox
+   ```
+
+5. Once Claude's limit resets, set the two lines back:
+
+   ```yaml
+   provider: claude-code
+   model: null
+   ```
+
+Read what Ollama writes more closely than Claude's before sending it:
+
+- A resume that breaks the tailoring rules fails its row. Run `inbox` again, or wait for Claude.
+- A letter can ignore a rule in your story notes, such as what never to mention.
 
 ## Developer
 
@@ -84,6 +125,7 @@ it as a Claude skill.
 | `fetch OUT_DIR --url URL \| --pdf FILE` | Saves, validates and triages one listing |
 | `tailor FOLDER [--baseline] [--mode] [--cover-letter]` | Tailors to a fetched listing, then renders; the cover letter only with `--cover-letter` |
 | `letter FOLDER [--baseline]` | Drafts only a cover letter into `FOLDER/drafts/cover-letter-NN.md` |
+| `compare FOLDER --provider NAME [--model NAME] [--baseline]` | Triages and tailors with your model and another, into `FOLDER/compare/` |
 | `sync` | Acts on stage dates, new Inbox rows and Decision cells in the workbook |
 | `inbox` | Processes every new or failed Inbox row |
 | `review proceed\|drop ID...` | Decides flagged Inbox jobs |

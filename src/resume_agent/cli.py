@@ -1,4 +1,5 @@
 import subprocess
+import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import date, datetime
@@ -9,7 +10,7 @@ import typer
 
 from resume_agent.application_folder import application_dir, format_id
 from resume_agent.browser import BrowserError
-from resume_agent.config import Config, ConfigError, load_config
+from resume_agent.config import Config, ConfigError, Provider, load_config
 from resume_agent.data_root import dataless_paths, dataless_warning, init_data_root
 from resume_agent.documents import DocumentError
 from resume_agent.guards.rules import (
@@ -35,8 +36,10 @@ from resume_agent.pipeline import (
     Mode,
     applied_files,
     baseline_dir,
+    compare_side,
     draft_letter,
     lock_application,
+    model_name,
     render_folder,
     tailor_folder,
     triage_folder,
@@ -235,6 +238,45 @@ def tailor(
         typer.echo(f"  Review: {flag}")
     typer.echo(f"ATS {'PASS' if result.render.passed else 'FAIL'}: {result.render.report}")
     if not result.render.passed:
+        raise typer.Exit(1)
+
+
+@app.command("compare")
+def compare(
+    folder: Annotated[Path, typer.Argument(help="Folder holding listing.md from fetch.")],
+    provider: Annotated[Provider, typer.Option(help="Provider to compare with yours.")],
+    model: Annotated[str | None, typer.Option(help="Its model name.")] = None,
+    baseline: Annotated[
+        str | None, typer.Option(help="Baseline name; defaults to default_baseline.")
+    ] = None,
+) -> None:
+    """Triage and tailor a listing with two models into the folder's compare/, side by side."""
+    config = load_config_or_exit()
+    if (provider, model) == (config.llm.provider, config.llm.model):
+        typer.echo("That is already your configured model; pass another.", err=True)
+        raise typer.Exit(1)
+    if provider is Provider.OLLAMA and not model:
+        typer.echo("Pass --model with an Ollama model name.", err=True)
+        raise typer.Exit(1)
+    other = config.llm.model_copy(update={"provider": provider, "model": model})
+    failed = False
+    for side in (config, config.model_copy(update={"llm": other})):
+        name = model_name(side.llm)
+        started = time.monotonic()
+        try:
+            triage, result = compare_side(folder, side, llm_runner(side), baseline)
+        except TAILOR_ERRORS as error:
+            typer.echo(f"{name} failed: {error}", err=True)
+            failed = True
+            continue
+        seconds = time.monotonic() - started
+        passed = "PASS" if result.render.passed else "FAIL"
+        verdict = "FLAGGED" if triage.flagged else "CLEAR"
+        typer.echo(f"{name}: {seconds:.0f}s, triage {verdict}, ATS {passed}, {result.folder}")
+        skipped = [] if triage.fit_checked else triage.notes
+        for flag in [*triage.flags, *skipped, *result.flags]:
+            typer.echo(f"  Review: {flag}")
+    if failed:
         raise typer.Exit(1)
 
 
